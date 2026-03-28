@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Helix Jump Clone</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #2c3e50;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none; /* Prevents pull-to-refresh and scrolling on mobile */
+        }
+        #game-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .hud {
+            padding: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+        #score-display {
+            font-size: 48px;
+            font-weight: bold;
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            display: none;
+            margin: 0 auto;
+        }
+        .menu-container {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(44, 62, 80, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            backdrop-filter: blur(5px);
+            z-index: 10;
+        }
+        .menu-box {
+            background: white;
+            padding: 40px;
+            border-radius: 20px;
+            text-align: center;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            width: 80%;
+            max-width: 350px;
+        }
+        h1 {
+            margin: 0 0 10px 0;
+            color: #2c3e50;
+            font-size: 32px;
+        }
+        p {
+            color: #7f8c8d;
+            margin-bottom: 30px;
+            font-size: 16px;
+        }
+        button {
+            background: #ff4757;
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 20px;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+            width: 100%;
+            text-transform: uppercase;
+            box-shadow: 0 5px 15px rgba(255, 71, 87, 0.4);
+            transition: transform 0.1s;
+        }
+        button:active {
+            transform: scale(0.95);
+        }
+        .hidden {
+            display: none !important;
+        }
+        #level-display {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 20px;
+            color: rgba(255,255,255,0.7);
+            font-weight: bold;
+            display: none;
+        }
+    </style>
+    <!-- Load Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <canvas id="game-canvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="hud">
+            <div id="level-display">Level 1</div>
+            <div id="score-display">0</div>
+        </div>
+        
+        <!-- Start Menu -->
+        <div id="start-menu" class="menu-container">
+            <div class="menu-box">
+                <h1>HELIX DROP</h1>
+                <p>Swipe left or right to rotate. Fall through the gaps and avoid the red platforms!</p>
+                <button onclick="startGame()">Tap to Play</button>
+            </div>
+        </div>
+
+        <!-- Game Over Menu -->
+        <div id="game-over-menu" class="menu-container hidden">
+            <div class="menu-box">
+                <h1>GAME OVER</h1>
+                <p>Score: <span id="final-score" style="font-weight:bold; color:#2c3e50; font-size: 24px;">0</span></p>
+                <button onclick="restartGame()">Try Again</button>
+            </div>
+        </div>
+
+        <!-- Level Complete Menu -->
+        <div id="level-complete-menu" class="menu-container hidden">
+            <div class="menu-box">
+                <h1>LEVEL CLEARED!</h1>
+                <p>Great job! Ready for the next challenge?</p>
+                <button onclick="nextLevel()" style="background: #2ecc71; box-shadow: 0 5px 15px rgba(46, 204, 113, 0.4);">Next Level</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- GAME CONSTANTS & CONFIG ---
+        const GRAVITY = 25;
+        const BOUNCE_FORCE = 9;
+        const BALL_RADIUS = 0.35;
+        const PILLAR_RADIUS = 1.2;
+        const PLATFORM_RADIUS = 3.2;
+        const PLATFORM_HEIGHT = 0.5;
+        const LEVEL_SPACING = 3.5;
+        const ROTATION_SENSITIVITY = 0.008;
+
+        // Colors
+        const COLOR_BG = 0x2c3e50;
+        const COLOR_PILLAR = 0xbdc3c7;
+        const COLOR_BALL = 0xffffff;
+        const COLOR_SAFE = 0x3498db; // Blue
+        const COLOR_DANGER = 0xff4757; // Red
+        const COLOR_FINISH = 0x2ecc71; // Green
+
+        // --- GLOBAL VARIABLES ---
+        let scene, camera, renderer;
+        let helixGroup, pillar, ball;
+        let levels = []; // Array to store platform groups
+        
+        let gameState = 'menu'; // 'menu', 'playing', 'gameover', 'complete'
+        let currentLevelIndex = 0; // Tracks which platform the ball is currently above
+        let score = 0;
+        let gameLevel = 1;
+        let vy = 0; // Ball vertical velocity
+        
+        let isDragging = false;
+        let previousDragX = 0;
+        let lastTime = 0;
+
+        // UI Elements
+        const uiScore = document.getElementById('score-display');
+        const uiLevel = document.getElementById('level-display');
+        const menuStart = document.getElementById('start-menu');
+        const menuGameOver = document.getElementById('game-over-menu');
+        const menuLevelComplete = document.getElementById('level-complete-menu');
+        const uiFinalScore = document.getElementById('final-score');
+
+        // Raycaster for collision
+        const raycaster = new THREE.Raycaster();
+        const downVector = new THREE.Vector3(0, -1, 0);
+
+        // --- INITIALIZATION ---
+        function init() {
+            const canvas = document.getElementById('game-canvas');
+            
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Optimization for high DPI
+
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(COLOR_BG);
+            scene.fog = new THREE.FogExp2(COLOR_BG, 0.03);
+
+            // Camera (Vertical setup)
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+            
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.5);
+            dirLight.position.set(5, 10, 7);
+            scene.add(dirLight);
+
+            // Base objects
+            helixGroup = new THREE.Group();
+            scene.add(helixGroup);
+
+            // Ball
+            const ballGeo = new THREE.SphereGeometry(BALL_RADIUS, 32, 32);
+            const ballMat = new THREE.MeshPhongMaterial({ color: COLOR_BALL, shininess: 100 });
+            ball = new THREE.Mesh(ballGeo, ballMat);
+            // Position ball off-center, fixed on X and Z
+            ball.position.set(0, 0, 2.3); 
+            scene.add(ball);
+
+            // Event Listeners for Input
+            window.addEventListener('resize', onWindowResize);
+            
+            // Touch & Mouse events
+            canvas.addEventListener('mousedown', onPointerDown);
+            window.addEventListener('mousemove', onPointerMove);
+            window.addEventListener('mouseup', onPointerUp);
+            
+            canvas.addEventListener('touchstart', onPointerDown, {passive: false});
+            window.addEventListener('touchmove', onPointerMove, {passive: false});
+            window.addEventListener('touchend', onPointerUp);
+
+            buildLevelStructure();
+            resetCamera();
+
+            // Start loop
+            requestAnimationFrame(animate);
+        }
+
+        // --- LEVEL GENERATION ---
+        function buildLevelStructure() {
+            // Clear previous
+            while(helixGroup.children.length > 0){ 
+                helixGroup.remove(helixGroup.children[0]); 
+            }
+            levels = [];
+            currentLevelIndex = 0;
+            vy = 0;
+
+            const totalPlatforms = 10 + (gameLevel * 2); // Increases with level
+            const pillarHeight = totalPlatforms * LEVEL_SPACING + 5;
+
+            // Central Pillar
+            const pillarGeo = new THREE.CylinderGeometry(PILLAR_RADIUS, PILLAR_RADIUS, pillarHeight, 32);
+            const pillarMat = new THREE.MeshLambertMaterial({ color: COLOR_PILLAR });
+            pillar = new THREE.Mesh(pillarGeo, pillarMat);
+            // Center the pillar vertically relative to the levels
+            pillar.position.y = -(pillarHeight / 2) + 2; 
+            helixGroup.add(pillar);
+
+            // Difficulty modifiers based on level
+            let baseGapSize = Math.max(Math.PI / 4, (Math.PI / 2.5) - (gameLevel * 0.05)); // Gap gets slightly smaller
+            let dangerProb = Math.min(0.8, 0.3 + (gameLevel * 0.05)); // Danger gets more frequent
+
+            for (let i = 0; i < totalPlatforms; i++) {
+                const levelGroup = new THREE.Group();
+                levelGroup.position.y = -i * LEVEL_SPACING;
+
+                if (i === totalPlatforms - 1) {
+                    // Final Platform (Finish Line)
+                    createPlatformSegment(levelGroup, 0, Math.PI * 2, 'finish');
+                } else if (i === 0) {
+                    // First platform is always safe and has a large gap
+                    createPlatformSegment(levelGroup, 0, Math.PI * 1.5, 'safe');
+                } else {
+                    // Generate random platforms
+                    let gapStart = Math.random() * Math.PI * 2;
+                    let remainingAngle = (Math.PI * 2) - baseGapSize;
+                    let currentAngle = gapStart + baseGapSize;
+
+                    // Divide remaining platform into 2 or 3 segments
+                    let p1 = remainingAngle * 0.4;
+                    createPlatformSegment(levelGroup, currentAngle, p1, 'safe');
+                    currentAngle += p1;
+
+                    let p2 = remainingAngle * 0.3;
+                    if (Math.random() < dangerProb) {
+                        createPlatformSegment(levelGroup, currentAngle, p2, 'danger');
+                    } else {
+                        createPlatformSegment(levelGroup, currentAngle, p2, 'safe');
+                    }
+                    currentAngle += p2;
+
+                    let p3 = remainingAngle - p1 - p2;
+                    createPlatformSegment(levelGroup, currentAngle, p3, 'safe');
+                }
+
+                helixGroup.add(levelGroup);
+                levels.push(levelGroup);
+            }
+
+            // Reset Ball Position
+            ball.position.y = 2;
+            ball.scale.set(1, 1, 1);
+            helixGroup.rotation.y = 0;
+        }
+
+        // Helper to create a pie slice platform segment
+        function createPlatformSegment(parentGroup, startAngle, length, type) {
+            // THREE.CylinderGeometry(radiusTop, radiusBottom, height, radialSegments, heightSegments, openEnded, thetaStart, thetaLength)
+            const geo = new THREE.CylinderGeometry(PLATFORM_RADIUS, PLATFORM_RADIUS, PLATFORM_HEIGHT, 32, 1, false, startAngle, length);
+            
+            let color;
+            if (type === 'danger') color = COLOR_DANGER;
+            else if (type === 'finish') color = COLOR_FINISH;
+            else color = COLOR_SAFE;
+
+            const mat = new THREE.MeshLambertMaterial({ color: color });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.userData.type = type; // Store type for collision logic
+            parentGroup.add(mesh);
+        }
+
+        function resetCamera() {
+            camera.position.set(0, ball.position.y + 4, 8);
+            camera.lookAt(0, ball.position.y - 2, 0);
+        }
+
+        // --- GAME STATE CONTROL ---
+        function startGame() {
+            gameState = 'playing';
+            score = 0;
+            updateUI();
+            menuStart.classList.add('hidden');
+            uiScore.style.display = 'block';
+            uiLevel.style.display = 'block';
+            lastTime = performance.now();
+        }
+
+        function restartGame() {
+            buildLevelStructure();
+            gameState = 'playing';
+            score = 0;
+            updateUI();
+            menuGameOver.classList.add('hidden');
+            uiScore.style.display = 'block';
+            resetCamera();
+            lastTime = performance.now();
+        }
+
+        function gameOver() {
+            gameState = 'gameover';
+            uiFinalScore.innerText = score;
+            menuGameOver.classList.remove('hidden');
+            uiScore.style.display = 'none';
+        }
+
+        function levelComplete() {
+            gameState = 'complete';
+            menuLevelComplete.classList.remove('hidden');
+            uiScore.style.display = 'none';
+        }
+
+        function nextLevel() {
+            gameLevel++;
+            buildLevelStructure();
+            gameState = 'playing';
+            updateUI();
+            menuLevelComplete.classList.add('hidden');
+            uiScore.style.display = 'block';
+            resetCamera();
+            lastTime = performance.now();
+        }
+
+        function updateUI() {
+            uiScore.innerText = score;
+            uiLevel.innerText = `Level ${gameLevel}`;
+        }
+
+        // --- INPUT HANDLING ---
+        function getClientX(e) {
+            return e.touches ? e.touches[0].clientX : e.clientX;
+        }
+
+        function onPointerDown(e) {
+            if (gameState !== 'playing') return;
+            isDragging = true;
+            previousDragX = getClientX(e);
+        }
+
+        function onPointerMove(e) {
+            if (!isDragging || gameState !== 'playing') return;
+            
+            const clientX = getClientX(e);
+            const deltaX = clientX - previousDragX;
+            
+            // Rotate the entire helix structure
+            helixGroup.rotation.y += deltaX * ROTATION_SENSITIVITY;
+            
+            previousDragX = clientX;
+        }
+
+        function onPointerUp() {
+            isDragging = false;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- MAIN GAME LOOP ---
+        function animate(currentTime) {
+            requestAnimationFrame(animate);
+
+            // Frame rate independence formulation
+            let dt = (currentTime - lastTime) / 1000;
+            if (dt > 0.1) dt = 0.1; // Cap delta time if tab was inactive to prevent teleportation
+            lastTime = currentTime;
+
+            if (gameState === 'playing') {
+                updatePhysics(dt);
+                updateCamera(dt);
+            }
+
+            // Smoothly restore ball shape from squash/stretch
+            if (ball.scale.y < 1) {
+                ball.scale.lerp(new THREE.Vector3(1, 1, 1), 15 * dt);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function updatePhysics(dt) {
+            // Apply gravity
+            vy -= GRAVITY * dt;
+            ball.position.y += vy * dt;
+
+            // Calculate exact fall distance this frame for raycasting check
+            const fallDist = Math.abs(vy * dt);
+
+            // Only check collision if falling down and we haven't reached the bottom
+            if (vy < 0 && currentLevelIndex < levels.length) {
+                
+                const targetLevel = levels[currentLevelIndex];
+                
+                // Set raycaster pointing straight down from the ball
+                raycaster.set(ball.position, downVector);
+                
+                // Intersect with the children (platforms) of the CURRENT level group only
+                const intersects = raycaster.intersectObjects(targetLevel.children, true);
+
+                // If hit something and the distance is less than radius + how far it moved this frame
+                if (intersects.length > 0 && intersects[0].distance <= BALL_RADIUS + fallDist + 0.05) {
+                    
+                    const platformType = intersects[0].object.userData.type;
+
+                    if (platformType === 'danger') {
+                        gameOver();
+                    } else if (platformType === 'finish') {
+                        levelComplete();
+                    } else {
+                        // Safe hit: Bounce!
+                        vy = BOUNCE_FORCE;
+                        // Snap ball strictly to surface to prevent sinking visual glitch
+                        ball.position.y = intersects[0].point.y + BALL_RADIUS; 
+                        
+                        // Squash effect
+                        ball.scale.set(1.4, 0.6, 1.4);
+                    }
+                }
+            }
+
+            // Check if ball fell completely through the current level's gap
+            if (currentLevelIndex < levels.length) {
+                // The position of the level is its center. Platform height is 0.5.
+                // We consider it "passed" when ball is comfortably below the platform bottom.
+                if (ball.position.y < levels[currentLevelIndex].position.y - PLATFORM_HEIGHT) {
+                    currentLevelIndex++;
+                    // Only score if it wasn't the final finish line block
+                    if (currentLevelIndex < levels.length) {
+                        score++;
+                        updateUI();
+                    }
+                }
+            }
+        }
+
+        function updateCamera(dt) {
+            // Smoothly follow the ball's Y position
+            const targetCameraY = ball.position.y + 4;
+            camera.position.y += (targetCameraY - camera.position.y) * 5 * dt;
+            
+            // Adjust look target smoothly as well
+            camera.lookAt(0, camera.position.y - 6, 0);
+        }
+
+        // Initialize on load
+        window.onload = init;
+    </script>
+</body>
+</html>
+
